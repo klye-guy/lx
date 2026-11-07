@@ -1,0 +1,80 @@
+# Tests on every push/PR; builds static Linux binaries and attaches them to a
+# GitHub release when you publish one.
+#
+#   Web UI: Releases -> Draft a new release -> new tag v1.2.3 -> Publish
+#   CLI:    git tag -a v1.2.3 -m "lx 1.2.3" && git push origin v1.2.3
+#
+# Assets: lx-linux-<arch> for each architecture below, plus SHA256SUMS.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  release:
+    types: [published]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BIN: lx
+  ARCHES: amd64 arm64 386 arm riscv64 ppc64le s390x
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build static binaries
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          for arch in $ARCHES; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w -X main.version=${VERSION}" \
+              -o "dist/${BIN}-linux-${arch}" .
+          done
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          "./${BIN}-linux-amd64" --version
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Release made in the web UI: keep its notes, attach the binaries.
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "${BIN} ${VERSION}" --generate-notes --verify-tag
+          fi

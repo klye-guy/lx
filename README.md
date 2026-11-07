@@ -160,3 +160,7 @@ Use `--no-thumbs` (or `-l`) in folders of files you don't trust.
 ## Exit codes
 
 `0` success · `2` a path couldn't be read or a bad option was given.
+
+## Releases
+
+Publishing a release on GitHub (or pushing a `v*` tag) builds static binaries named `lx-linux-<arch>` for amd64, arm64, 386, arm, riscv64, ppc64le and s390x, plus `SHA256SUMS`, and attaches them to the release. The tag sets the version that `lx --version` prints.
